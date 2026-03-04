@@ -1,0 +1,845 @@
+---
+title: "MLM 2024 Fall - Final Project Code"
+author: "Anusha Challa, Reshma Seby John"
+output:
+  pdf_document:
+    latex_engine: xelatex
+  html_notebook: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, tidy = TRUE)
+options(width = 80)
+```
+
+# Part 1 - Preprocessing
+
+```{r}
+# Loading required libraries
+library(psych)
+library(dplyr)
+```
+```{r}
+# Reading the dataset
+data <- read.csv("smarvus_complete_050524.csv")
+```
+
+```{r}
+# Filtering the data to keep only the specified countries
+countries_to_keep <- c("England", "Turkey", "Indonesia", "Canada", "Spain")
+data_f <- data[data$country %in% countries_to_keep, ]
+```
+
+```{r}
+# Find unique values of 'grade'
+unique_grades <- unique(data_f$grade)
+print(unique_grades)
+```
+
+```{r}
+# Remove rows with null or 'Not Available' in the grade column
+data_f <- data_f[!is.na(data_f$grade) & data_f$grade != "Not Available", ]
+```
+
+```{r}
+# Scaling columns with different scale to scale of 5
+scale_LSAS_SR <- paste0("Q12.1_", 1:24)
+scale_STICSA_Trait <- paste0("Q9.1_", 1:21)
+scale_R_TAS <- paste0("Q10.1_", 1:25)
+
+data_f[, scale_LSAS_SR] <- data_f[, scale_LSAS_SR] * 5 / 4
+data_f[, scale_STICSA_Trait] <- data_f[, scale_STICSA_Trait] * 5 / 4
+data_f[, scale_R_TAS] <- data_f[, scale_R_TAS] * 5 / 4
+```
+
+```{r}
+# Combining similar columns
+
+# Statistics, Mathematics, Trait and Test Anxiety
+# STARS, R_MARS_S, R_MARS_S_NUM, STARS_M, R_MARS, R_MARS_NUM, STICSA_Trait, R_TAS
+STMT <- c(paste0("Q7.1_", 1:23), paste0("Q7.2_", 1:19), "Q8.2_11",
+          paste0("Q7.2_", 20:23), paste0("Q8.1_", 1:20), "Q7.1_9", "Q7.1_12",
+          "Q7.1_17", paste0("Q8.2_", 1:20), paste0("Q8.2_", 21:24),
+          paste0("Q9.1_", 1:21), paste0("Q10.1_", 1:25))
+
+# Fear and Social Anxiety
+# BFNE, LSAS_SR
+FS <- c(paste0("Q11.1_", 1:8), paste0("Q12.1_", 1:24))
+
+# Cognitive and Psychological Measures
+# CAS, IUS_SF, NGSE, ATMS
+CP <- c(paste0("Q13.1_", 1:16), paste0("Q14.1_", 1:12), paste0("Q15.1_", 1:8),
+        paste0("Q16.1_", 1:7))
+```
+
+```{r}
+# Remove rows with nulls in any of the required columns and update data
+original_shape <- dim(data_f)
+print(paste("Original dataframe shape:", original_shape[1],
+            "rows,", original_shape[2], "columns"))
+all_columns <- c(STMT, FS, CP)
+data_f <- data_f[complete.cases(data_f[, all_columns]), ]
+new_shape <- dim(data_f)
+print(paste("Updated dataframe shape:", new_shape[1], "rows,", new_shape[2], "columns"))
+```
+## Cronbach's Alpha Calculation
+```{r message = FALSE}
+# Calculating Cronbach's alpha
+
+# STMT
+CA_STMT <- alpha(data_f[, STMT], check.keys = TRUE)$total$raw_alpha
+print(paste("STMT Cronbach's alpha:", CA_STMT))
+
+# FS
+CA_FS <- alpha(data_f[, FS], check.keys = TRUE)$total$raw_alpha
+print(paste("FS Cronbach's alpha:", CA_FS))
+
+# CP
+CA_CP <- alpha(data_f[, CP], check.keys = TRUE)$total$raw_alpha
+print(paste("CP Cronbach's alpha:", CA_CP))
+
+# All columns
+CA_all <- alpha(data_f[, all_columns], check.keys = TRUE)$total$raw_alpha
+print(paste("All columns Cronbach's alpha:", CA_all))
+```
+
+```{r}
+# Some items in CP were negatively correlated so they need to be reversed
+alpha_CP <- alpha(data_f[, CP], check.keys = TRUE)
+
+# Print the keys with negative signs for reversed items
+keys_vector <- alpha_CP$keys[[1]]
+print(keys_vector)
+```
+
+```{r}
+# Getting the columns to reverse
+names(keys_vector) <- CP
+reversed_columns <- names(keys_vector)[substring(keys_vector, 1, 1) == "-"]
+print(reversed_columns)
+```
+
+```{r}
+# Reverse the values in these columns (assuming a 5 point scale)
+data_f[, reversed_columns] <- 6 - data_f[, reversed_columns]
+```
+
+```{r}
+# Aggregating the columns by calculate the means of each set of columns
+
+# STMT
+STMT_mean <- rowMeans(data_f[, STMT])
+
+# FS
+FS_mean <- rowMeans(data_f[, FS])
+
+# CP
+CP_mean <- rowMeans(data_f[, CP])
+```
+
+```{r}
+# Add the means as new columns to the data
+
+data_f$STMT_mean <- STMT_mean
+data_f$FS_mean <- FS_mean
+data_f$CP_mean <- CP_mean
+```
+
+```{r}
+# Create a mapping of university names to categorical values
+data_f$university_c <- as.integer(as.factor(data_f$university))
+university_mapping <- unique(data.frame(university = data_f$university,
+                                        university_c = data_f$university_c))
+print(university_mapping)
+```
+
+```{r}
+# Create a mapping of country names to categorical values
+data_f$country_c <- as.integer(as.factor(data_f$country))
+country_mapping <- unique(data.frame(country = data_f$country,
+                                     country_c = data_f$country_c))
+print(country_mapping)
+```
+
+```{r}
+# Creating a checkpoint: saving the updated data back to a new CSV file
+write.csv(data_f, "smarvus_with_uni_ids.csv", row.names = FALSE)
+```
+
+## Adding University Ranking
+Give the university world ranking and store in another column for EduRank ranking.
+
+```{r}
+# Read back the dataset
+df <- read.csv("smarvus_with_uni_ids.csv", stringsAsFactors = FALSE)
+```
+
+```{r}
+# Create a data frame of universities and their rankings
+university_rankings <- data.frame(
+  university = c(
+    "Anglia Ruskin University", "Bournemouth University", "University of Bradford",
+    "Brawijaya University", "Hasan Kalyoncu University", "University of La Laguna",
+    "University of Lincoln", "MEF University", "University of Southampton",
+    "University of Sussex", "Teesside University", "York University"
+  ),
+  EduRank_Ranking = c(
+    "1114", "1234", "1345", "1567", "8474", "1789",
+    "1890", "5268", "108", "201", "1234", "456"
+  )
+)
+```
+
+```{r}
+# Merge the ranking data with the main dataset and clean special characters
+df_with_rankings <- df %>%
+  left_join(university_rankings, by = "university")
+
+df_with_rankings$EduRank_Ranking <- gsub("–", "-", df_with_rankings$EduRank_Ranking)
+```
+
+```{r}
+# Checkpoint: saving the data with rankings to a new csv
+write.csv(df_with_rankings, "smarvus_with_rankings.csv", row.names = FALSE,
+          fileEncoding = "UTF-8")
+```
+
+Remove unecessary columns from the entire csv
+```{r}
+# Read back the CSV file
+data <- read.csv("smarvus_with_rankings.csv", stringsAsFactors = FALSE)
+```
+
+```{r}
+# Columns to remove
+all_null_cols <- c("degree_minor", "stats_edu_grade_6", "software_jamovi", "software_spss_amos", "software_none",
+                   "topic_covariates", "topic_bayes_factors", "topic_bayes_theorem", "topic_bootstrapping",
+                   "topic_meta_analysis", "topic_ols", "topic_robust_tests", "topic_other_b", "topic_other_c",
+                   "topic_other_d", "topic_specify_b", "topic_specify_c", "topic_specify_d",
+                   "instructor_type_other_specify", "in_person_lectures_specify", "in_person_seminars_specify",
+                   "in_person_other_a_specify", "in_person_other_b_specify", "in_person_exam_single_specify",
+                   "length_exam_multi3", "length_exam_multi4", "date_exam_multi3", "date_exam_multi4",
+                   "in_person_exam_multi3", "in_person_exam_multi4", "scale_exam_multi2_no_specify",
+                   "scale_exam_multi3", "scale_exam_multi3_yes_specify", "scale_exam_multi3_no_specify",
+                   "scale_exam_multi4", "scale_exam_multi4_yes_specify", "scale_exam_multi4_no_specify",
+                   "format_reg_tests_single_cwk_specify", "all_marks_reg_tests_single_other_specify",
+                   "format_reg_tests_multi1_cwk_specify", "time_taps_multi1", "time_taps_multi2",
+                   "time_taps_multi3", "time_taps_multi4", "start_date_tap_multi1", "start_date_tap_multi2",
+                   "start_date_tap_multi3", "start_date_tap_multi4", "end_date_tap_multi1", "end_date_tap_multi2",
+                   "end_date_tap_multi3", "end_date_tap_multi4", "scale_tap_multi1", "scale_tap_multi1_yes_specify",
+                   "scale_tap_multi2", "scale_tap_multi2_yes_specify", "scale_tap_multi3", "scale_tap_multi3_yes_specify",
+                   "scale_tap_multi4", "scale_tap_multi4_yes_specify", "format_cwk_single_other_specify",
+                   "scale_cwk_single_no_specify", "format_cwk_multi9_full_report", "format_cwk_multi10_partial_report",
+                   "format_cwk_multi2_proposal", "format_cwk_multi8_proposal", "format_cwk_multi2_other1",
+                   "format_cwk_multi3_other1", "format_cwk_multi4_other1", "format_cwk_multi5_other1",
+                   "format_cwk_multi1_other2", "format_cwk_multi2_other2", "format_cwk_multi3_other2",
+                   "format_cwk_multi_other2_specify", "format_cwk_multi6_other3", "format_cwk_multi_other3_specify",
+                   "format_cwk_multi7_other4", "format_cwk_multi_other4_specify", "format_cwk_multi9_other5",
+                   "format_cwk_multi_other5_specify", "format_cwk_multi10_other6", "format_cwk_multi_other6_specify",
+                   "deadline_cwk_multi6", "deadline_cwk_multi7", "deadline_cwk_multi8", "deadline_cwk_multi9",
+                   "deadline_cwk_multi10", "scale_cwk_multi6_yes_specify", "scale_cwk_multi7_yes_specify",
+                   "scale_cwk_multi8_yes_specify", "scale_cwk_multi9_yes_specify", "scale_cwk_multi10",
+                   "scale_cwk_multi10_no_specify", "scale_other2_no_specify", "info_other2",
+                   "scale_other3_yes_specify", "summative_instructor_grade", "summative_peer_written",
+                   "summative_peer_grade")
+
+not_administered_cols <- c("math_edu_type", "math_edu_type_other", "math_edu_grade", "math_edu_mths",
+                           "math_edu_grade_yr10", "math_edu_grade_yr11_entry", "math_edu_grade_yr11_int",
+                           "math_edu_grade_yr11_adv", "math_edu_mths_yr10", "math_edu_mths_yr11_entry",
+                           "math_edu_mths_yr11_int", "math_edu_mths_yr11_adv", "math_edu_grade_grade10",
+                           "math_edu_grade_grade11", "math_edu_grade_grade12", "math_edu_mths_grade10",
+                           "math_edu_mths_grade11", "math_edu_mths_grade12", "math_edu_grade_jnr_cert",
+                           "math_edu_grade_leaving_cert_app", "math_edu_grade_leaving_cert",
+                           "math_edu_mths_jnr_cert", "math_edu_mths_leaving_cert_app", "math_edu_mths_leaving_cert")
+
+other_columns_remove <- c(
+  "unique_id", "survey_id", "incentive", "participation_context",
+  "progress", "duration", "start_date", "end_date", "eligibility_ug",
+  "eligibility_stats", "degree_level_maths", "degree_level_maths_specify",
+  "spld", "attention_amnesty", "Q7.1_1", "Q7.1_2", "Q7.1_3", "Q7.1_4",
+  "Q7.1_5", "Q7.1_6", "Q7.1_7", "Q7.1_8", "Q7.1_9", "Q7.1_10", "Q7.1_11",
+  "Q7.1_12", "Q7.1_13", "Q7.1_14", "Q7.1_15", "Q7.1_16", "Q7.1_17",
+  "Q7.1_18", "Q7.1_19", "Q7.1_20", "Q7.1_21", "Q7.1_22", "Q7.1_23",
+  "Q7.1_24", "Q7.2_1", "Q7.2_2", "Q7.2_3", "Q7.2_4", "Q7.2_5", "Q7.2_6",
+  "Q7.2_7", "Q7.2_8", "Q7.2_9", "Q7.2_10", "Q7.2_11", "Q7.2_12", "Q7.2_13",
+  "Q7.2_14", "Q7.2_15", "Q7.2_16", "Q7.2_17", "Q7.2_18", "Q7.2_19",
+  "Q7.2_20", "Q7.2_21", "Q7.2_22", "Q7.2_23", "Q8.1_1", "Q8.1_2", "Q8.1_3",
+  "Q8.1_4", "Q8.1_5", "Q8.1_6", "Q8.1_7", "Q8.1_8", "Q8.1_9", "Q8.1_10",
+  "Q8.1_11", "Q8.1_12", "Q8.1_13", "Q8.1_14", "Q8.1_15", "Q8.1_16",
+  "Q8.1_17", "Q8.1_18", "Q8.1_19", "Q8.1_20", "Q8.1_21", "Q8.2_1", "Q8.2_2",
+  "Q8.2_3", "Q8.2_4", "Q8.2_5", "Q8.2_6", "Q8.2_7", "Q8.2_8", "Q8.2_9",
+  "Q8.2_10", "Q8.2_11", "Q8.2_12", "Q8.2_13", "Q8.2_14", "Q8.2_15",
+  "Q8.2_16", "Q8.2_17", "Q8.2_18", "Q8.2_19", "Q8.2_20", "Q8.2_21",
+  "Q8.2_22", "Q8.2_23", "Q8.2_24", "Q9.1_1", "Q9.1_2", "Q9.1_3", "Q9.1_4",
+  "Q9.1_5", "Q9.1_6", "Q9.1_7", "Q9.1_8", "Q9.1_9", "Q9.1_10", "Q9.1_11",
+  "Q9.1_12", "Q9.1_13", "Q9.1_14", "Q9.1_15", "Q9.1_16", "Q9.1_17",
+  "Q9.1_18", "Q9.1_19", "Q9.1_20", "Q9.1_21", "Q9.1_22", "Q10.1_1",
+  "Q10.1_2", "Q10.1_3", "Q10.1_4", "Q10.1_5", "Q10.1_6", "Q10.1_7",
+  "Q10.1_8", "Q10.1_9", "Q10.1_10", "Q10.1_11", "Q10.1_12", "Q10.1_13",
+  "Q10.1_14", "Q10.1_15", "Q10.1_16", "Q10.1_17", "Q10.1_18", "Q10.1_19",
+  "Q10.1_20", "Q10.1_21", "Q10.1_22", "Q10.1_23", "Q10.1_24", "Q10.1_25",
+  "Q11.1_1", "Q11.1_2", "Q11.1_3", "Q11.1_4", "Q11.1_5", "Q11.1_6",
+  "Q11.1_7", "Q11.1_8", "Q11.1_9", "Q12.1_1", "Q12.1_2", "Q12.1_3",
+  "Q12.1_4", "Q12.1_5", "Q12.1_6", "Q12.1_7", "Q12.1_8", "Q12.1_9",
+  "Q12.1_10", "Q12.1_11", "Q12.1_12", "Q12.1_13", "Q12.1_14", "Q12.1_15",
+  "Q12.1_16", "Q12.1_17", "Q12.1_18", "Q12.1_19", "Q12.1_20", "Q12.1_21",
+  "Q12.1_22", "Q12.1_23", "Q12.1_24", "Q13.1_1", "Q13.1_2", "Q13.1_3",
+  "Q13.1_4", "Q13.1_5", "Q13.1_6", "Q13.1_7", "Q13.1_8", "Q13.1_9",
+  "Q13.1_10", "Q13.1_11", "Q13.1_12", "Q13.1_13", "Q13.1_14", "Q13.1_15",
+  "Q13.1_16", "Q13.1_17", "Q14.1_1", "Q14.1_2", "Q14.1_3", "Q14.1_4",
+  "Q14.1_5", "Q14.1_6", "Q14.1_7", "Q14.1_8", "Q14.1_9", "Q14.1_10",
+  "Q14.1_11", "Q14.1_12", "Q15.1_1", "Q15.1_2", "Q15.1_3", "Q15.1_4",
+  "Q15.1_5", "Q15.1_6", "Q15.1_7", "Q15.1_8", "Q15.1_9", "Q16.1_1",
+  "Q16.1_2", "Q16.1_3", "Q16.1_4", "Q16.1_5", "Q16.1_6", "Q16.1_7", "Q17.1",
+  "Q17.2", "Q17.3", "crt_check1", "crt_check2", "do_block_crt",
+  "do_block_big", "do_q_crt_1", "do_q_crt_2", "do_q_crt_3", "math_edu_level",
+  "math_edu_level_other", "math_edu_grade_other", "math_edu_mths_other",
+  "math_edu_primary_level", "math_edu_grade12_course1", "math_edu_grade12_course2",
+  "math_edu_grade12_course3", "math_edu_grade12_course4", "math_edu_grade12_course5",
+  "math_edu_grade12_course6", "math_edu_grade12_course7", "math_edu_grade12_course8",
+  "math_edu_grade12_course7_specify", "math_edu_grade12_course8_specify",
+  "math_edu_grade_grade10a", "math_edu_grade_grade11a", "math_edu_grade_grade12_course1",
+  "math_edu_grade_grade12_course2", "math_edu_grade_grade12_course3", "math_edu_grade_grade12_course4",
+  "math_edu_grade_grade12_course5", "math_edu_grade_grade12_course6", "math_edu_grade_grade12_course7",
+  "math_edu_grade_grade12_course8", "math_edu_mths_grade10a", "math_edu_mths_grade11a",
+  "math_edu_mths_grade12_course1", "math_edu_mths_grade12_course2", "math_edu_mths_grade12_course3",
+  "math_edu_mths_grade12_course4", "math_edu_mths_grade12_course5", "math_edu_mths_grade12_course6",
+  "math_edu_mths_grade12_course7", "math_edu_mths_grade12_course8", "math_edu_grade_grade10b",
+  "math_edu_grade_grade11b", "math_edu_mths_grade10b", "math_edu_mths_grade11b",
+  "math_edu_grade_grade10c", "math_edu_mths_grade10c", "math_edu_pre_uni_course1",
+  "math_edu_pre_uni_grade1", "math_edu_pre_uni_course2", "math_edu_pre_uni_grade2",
+  "math_edu_pre_uni_course3", "math_edu_pre_uni_grade3", "math_edu_pre_uni_course4",
+  "math_edu_pre_uni_grade4", "math_edu_pre_uni_mths1", "math_edu_pre_uni_mths2",
+  "math_edu_pre_uni_mths3", "math_edu_pre_uni_mths4", "math_edu_grade_gcse",
+  "math_edu_grade_as_level", "math_edu_grade_a_level", "math_edu_mths_gcse",
+  "math_edu_mths_as_level", "math_edu_mths_a_level", "math_edu_grade_standard",
+  "math_edu_grade_higher", "math_edu_grade_adv_higher", "math_edu_mths_standard",
+  "math_edu_mths_higher", "math_edu_mths_adv_higher", "math_edu_grade_act",
+  "math_edu_grade_sat", "math_edu_type_act", "math_edu_type_sat",
+  "math_edu_type_none", "math_edu_type_specify", "math_edu_mths_act",
+  "math_edu_mths_sat", "math_edu_grade_vwo_wiskunde_a", "math_edu_grade_vwo_wiskunde_b",
+  "math_edu_grade_vwo_wiskunde_c", "math_edu_grade_wiskundetoets", "math_edu_grade_abitur_matura",
+  "math_edu_mths_vwo_wiskunde_a", "math_edu_mths_vwo_wiskunde_b", "math_edu_mths_vwo_wiskunde_c",
+  "math_edu_mths_wiskundetoets", "math_edu_mths_abitur_matura", "maths_edu_grade_10th_std_scc",
+  "maths_edu_grade_12th_std_hsc", "maths_edu_mths_10th_std_scc", "maths_edu_mths_12th_std_hsc",
+  "math_edu_grade_olevel_spm", "math_edu_mths_o_level_spm", "math_edu_mths_uec_stpm_etc",
+  "math_edu_grade_high_school", "math_edu_grade_senior_high", "math_edu_mths_high_school",
+  "math_edu_mths_senior_high", "math_edu_grade_mittlere", "math_edu_grade_matura_abitur",
+  "math_edu_mths_mittlere", "math_edu_mths_matura_abitur", "math_edu_uni_entrance_option",
+  "math_edu_bacc_modality", "math_edu_yrs", "math_edu_grade_hochschulreife",
+  "math_edu_mths_hochschulreife", "math_edu_grade_brevet_colleges", "math_edu_grade_baccalaureate",
+  "math_edu_mths_brevet_colleges", "math_edu_mths_baccalaureate", "math_edu_grade_cess",
+  "math_edu_mths_cess", "math_edu_take_enem", "math_edu_grade_enem",
+  "math_edu_year_emen", "math_edu_no_years", "math_edu_grade_liseye",
+  "math_edu_grade_universiteye", "math_edu_mths_liseye", "math_edu_mths_universiteye",
+  "math_edu_grade_lai", "math_edu_grade_kitsas", "math_edu_grade_uldine",
+  "math_edu_mths_lai", "math_edu_mths_kitsas", "math_edu_mths_uldine",
+  "math_edu_grade_total", "math_edu_grade_erettsegi", "math_edu_grade_emelt_szintu",
+  "math_edu_mths_erettsegi", "math_edu_mths_emelt_szintu", "math_edu_grade_zdravstvena",
+  "math_edu_mths_zdravstvena", "math_edu_mths_gimnazija", "math_edu_grade_srednjoj_skoli",
+  "math_edu_grade_fakultativni", "math_edu_grade_obavezni", "math_edu_mths_srednjoj_skoli",
+  "math_edu_mths_fakultativni", "math_edu_mths_obavezni", "math_edu_grade_podstawowy",
+  "math_edu_grade_rozszerzony", "math_edu_mths_podstawowy", "math_edu_mths_rozszerzony",
+  "math_edu_grade_capacitate", "math_edu_grade_bacalaureat", "math_edu_mths_capacitate",
+  "math_edu_mths_bacalaureat", "math_edu_grade_maturita", "math_edu_grade_strednej_skole",
+  "math_edu_mths_maturita", "math_edu_mths_strednej_skole", "math_edu_grade_lower", "math_edu_grade_general",
+  "math_edu_mths_lower", "math_edu_mths_general", "math_edu_units_matriculation",
+  "math_edu_grade_matriculation", "math_edu_yrsmths_matriculation", "math_edu_psychometric",
+  "math_edu_grade_psychometric", "math_edu_yrsmths_psychometric", "math_edu_grade_secondary",
+  "math_edu_grade_undergrad", "math_edu_mths_secondary", "math_edu_mths_undergrad",
+  "math_edu_grade_gymnasio", "math_edu_grade_lykeion", "math_edu_mths_gymnasio",
+  "math_edu_mths_lykeion", "math_edu_grade_sta", "math_edu_grade_external",
+  "math_edu_mths_sta", "math_edu_mths_external", "stats_edu_first_module",
+  "stats_edu_module_1", "stats_edu_module_2", "stats_edu_module_3",
+  "stats_edu_module_4", "stats_edu_module_5", "stats_edu_module_6",
+  "stats_edu_module_specify", "stats_edu_grade", "stats_edu_grade_1",
+  "stats_edu_grade_2", "stats_edu_grade_3", "stats_edu_grade_4",
+  "stats_edu_grade_5", "stats_edu_grade_baskent_1", "stats_edu_grade_baskent_2",
+  "stats_edu_grade_edited", "stats_edu_grade_1_edited", "stats_edu_grade_2_edited",
+  "stats_edu_grade_3_edited", "stats_edu_grade_4_edited", "stats_edu_grade_5_edited",
+  "stats_edu_grade_6_edited", "stats_edu_grade_data_type", "all_stats_modules",
+  "is_university", "is_stats_module", "average_overall_grade",
+  "is_stats_module_code", "mod_start_date", "mod_end_date", "software_excel",
+  "software_jasp", "software_r", "software_sas", "software_spss_stats",
+  "software_other", "software_specify", "freq_or_bayes", "topic_algebra",
+  "topic_anova", "topic_calculus", "topic_casual_inference", "topic_causality",
+  "topic_conf_ints", "topic_correlation", "topic_data_wrangling",
+  "topic_data_vis", "topic_distributions", "topic_descriptive_stats",
+  "topic_effect_sizes", "topic_exp_design", "topic_factor_analysis",
+  "topic_moderation", "topic_linear_models", "topic_logistic_reg",
+  "topic_mediation", "topic_assumptions", "topic_multi_comparisons",
+  "topic_multi_regression", "topic_non_para", "topic_nhst",
+  "topic_open_science", "topic_philosophy", "topic_probability",
+  "topic_psychometrics", "topic_qual", "topic_reliability", "topic_regression",
+  "topic_rep_crisis", "topic_report_writing", "topic_power", "topic_software",
+  "topic_ttest", "topic_other_a", "topic_specify_a", "instructor_type",
+  "instructor_type_main_specify", "in_person_percent", "in_person_reduction",
+  "teaching_mode_lectures", "teaching_mode_practicals", "teaching_mode_seminars",
+  "teaching_mode_other_a", "teaching_mode_other_b", "teaching_mode_specify_a",
+  "teaching_mode_specify_b", "hrs_pw_lectures", "hrs_pw_practicals",
+  "hrs_pw_seminars", "hrs_pw_other_a", "hrs_pw_other_b", "in_person_lectures",
+  "sync_lectures", "sync_lectures_specify", "in_person_practicals",
+  "in_person_practicals_specify", "in_person_seminars", "in_person_other_a",
+  "in_person_other_b", "assess_type_final_exam", "assess_type_take_away_paper",
+  "assess_type_coursework", "assess_type_regular_testing", "assess_type_attendance",
+  "assess_type_other_a", "assess_type_other_b", "assess_type_other_c",
+  "assess_type_other_a_specify", "assess_type_other_b_specify",
+  "assess_type_other_c_specify", "assess_percent_final_exam",
+  "assess_percent_take_away_paper", "assess_percent_coursework",
+  "assess_percent_regular_testing", "assess_percent_attendance",
+  "assess_percent_other_a", "assess_percent_other_b", "assess_percent_other_c",
+  "no_of_exams", "length_exam_single", "date_exam_single",
+  "in_person_exam_single", "scale_exam_single", "scale_exam_single_yes_specify",
+  "scale_exam_single_no_specify", "length_exam_multi1", "length_exam_multi2",
+  "date_exam_multi1", "date_exam_multi2", "in_person_exam_multi1",
+  "in_person_exam_multi2", "scale_exam_multi1", "scale_exam_multi1_yes_specify",
+  "scale_exam_multi1_no_specify", "scale_exam_multi2", "scale_exam_multi2_yes_specify",
+  "no_types_reg_tests", "freq_reg_tests_single", "freq_reg_tests_single_specify",
+  "format_reg_tests_single", "timed_reg_tests_single", "time_reg_tests_single",
+  "all_marks_reg_tests_single", "all_marks_reg_tests_single_no_specify",
+  "scale_reg_tests_single", "scale_reg_tests_single_yes_specify",
+  "scale_reg_tests_single_no_specify", "format_reg_tests_multi1",
+  "freq_reg_tests_multi1", "freq_reg_tests_multi1_specify",
+  "timed_reg_tests_multi1", "time_reg_tests_multi1", "all_marks_reg_tests_multi1",
+  "all_marks_reg_tests_multi1_no_specify", "format_reg_tests_multi2",
+  "format_reg_tests_multi2_cwk_specify", "freq_reg_tests_multi2",
+  "freq_reg_tests_multi2_specify", "timed_reg_tests_multi2",
+  "time_reg_tests_multi2", "all_marks_reg_tests_multi2",
+  "all_marks_reg_tests_multi2_no_specify",
+  "all_marks_reg_tests_multi2_other_specify", "no_of_taps",
+  "time_taps_single", "start_date_tap_single", "end_date_tap_single",
+  "scale_tap_single", "scale_tap_single_yes_specify",
+  "scale_tap_single_no_specify", "no_of_cwk", "format_cwk_single",
+  "format_cwk_single_report_specify", "deadline_cwk_single", "scale_cwk_single",
+  "scale_cwk_single_yes_specify", "format_cwk_multi1_full_report",
+  "format_cwk_multi2_full_report", "format_cwk_multi3_full_report",
+  "format_cwk_multi4_full_report", "format_cwk_multi5_full_report",
+  "format_cwk_multi6_full_report", "format_cwk_multi7_full_report",
+  "format_cwk_multi8_full_report", "format_cwk_multi1_partial_report",
+  "format_cwk_multi2_partial_report", "format_cwk_multi3_partial_report",
+  "format_cwk_multi4_partial_report", "format_cwk_multi5_partial_report",
+  "format_cwk_multi1_proposal", "format_cwk_multi1_other1",
+  "format_cwk_multi_other1_specify", "deadline_cwk_multi1",
+  "deadline_cwk_multi2", "deadline_cwk_multi3", "deadline_cwk_multi4",
+  "deadline_cwk_multi5", "scale_cwk_multi1", "scale_cwk_multi1_yes_specify",
+  "scale_cwk_multi1_no_specify", "scale_cwk_multi2", "scale_cwk_multi2_yes_specify",
+  "scale_cwk_multi2_no_specify", "scale_cwk_multi3", "scale_cwk_multi3_yes_specify",
+  "scale_cwk_multi3_no_specify", "scale_cwk_multi4", "scale_cwk_multi4_yes_specify",
+  "scale_cwk_multi4_no_specify", "scale_cwk_multi5", "scale_cwk_multi5_yes_specify",
+  "scale_cwk_multi5_no_specify", "scale_cwk_multi6", "scale_cwk_multi6_no_specify",
+  "scale_cwk_multi7", "scale_cwk_multi7_no_specify", "scale_cwk_multi8",
+  "scale_cwk_multi8_no_specify", "scale_cwk_multi9", "scale_cwk_multi9_no_specify",
+  "tasks_other1", "date_other1", "scale_other1", "scale_other1_yes_specify",
+  "scale_other1_no_specify", "info_other1", "tasks_other2", "date_other2",
+  "scale_other2", "scale_other2_yes_specify", "tasks_other3", "date_other3",
+  "scale_other3", "scale_other3_no_specify", "summative_instructor_written",
+  "summative_instructor_verbal", "summative_peer_verbal", "summative_none",
+  "additional_info", "grade_module_name", "language", "degree_year", "Q18.1"
+)
+```
+```{r}
+# Combine and remove these columns
+columns_to_remove <- unique(c(all_null_cols, not_administered_cols, other_columns_remove))
+data_cleaned <- data %>% select(-all_of(columns_to_remove))
+```
+```{r}
+# Checkpoint: save cleaned data to a new csv file
+write.csv(data_cleaned, "cleaned_smarvus_with_rankings.csv", row.names = FALSE)
+```
+```{r}
+print(names(data_cleaned))
+```
+
+Cleaning and standardizing all country's grades to a scale of 100
+
+```{r}
+# Read back the data
+data <- read.csv("cleaned_smarvus_with_rankings.csv", stringsAsFactors = FALSE)
+```
+```{r}
+# England is already out of 100. Just take out the % symbols
+data$grade[data$country == "England"] <- sub("%", "", data$grade[data$country == "England"])
+
+# Spain is out of 10. Multiply by 10.
+data$grade[data$country == "Spain"] <- as.character(as.numeric(data$grade[data$country == "Spain"])
+                                                    * 10)
+```
+```{r}
+# Turkey - Hasan Kalyoncu University is out of 100. Keep as is
+# Turkey - MEF University has grades. Convert to 100 scale using averages of grade range.
+
+grade_conversion_mef <- c("A" = "95", "A-" = "84.5", "B+" = "77", "B" = "72", "B-" = "67",
+                          "C+" = "62", "C" = "57", "C-" = "52", "D+" = "47", "D" = "39.5")
+
+# Subset the data for Turkey and MEF University
+turkey_mef_data <- data[data$country == "Turkey" & data$university == "MEF University", ]
+
+# Convert the grades using the mapping and update the original data
+turkey_mef_data$grade <- grade_conversion_mef[turkey_mef_data$grade]
+data[data$country == "Turkey" & data$university == "MEF University", "grade"] <- turkey_mef_data$grade
+```
+```{r}
+# Converting grades for Indonesia and Canada
+
+indonesia_grade_to_point <- c(
+  "A" = "90",   # (80 + 100) / 2 = 90
+  "B+" = "77.5", # (75 + 80) / 2 = 77.5
+  "B" = "72",   # (69 + 75) / 2 = 72
+  "C+" = "64.5", # (60 + 69) / 2 = 64.5
+  "C" = "57.5", # (55 + 60) / 2 = 57.5
+  "D+" = "52.5", # (50 + 55) / 2 = 52.5
+  "D" = "47",   # (44 + 50) / 2 = 47
+  "E" = "22"    # (0 + 44) / 2 = 22
+)
+
+canada_grade_to_point <- c(
+  "A+" = "95",  # (90 + 100) / 2 = 95
+  "A" = "87",   # (85 + 89) / 2 = 87
+  "A-" = "82",  # (80 + 84) / 2 = 82
+  "B+" = "78",  # (77 + 79) / 2 = 78
+  "B" = "74.5", # (73 + 76) / 2 = 74.5
+  "B-" = "71",  # (70 + 72) / 2 = 71
+  "C+" = "68",  # (67 + 69) / 2 = 68
+  "C" = "64.5", # (63 + 66) / 2 = 64.5
+  "C-" = "61",  # (60 + 62) / 2 = 61
+  "D+" = "58",  # (57 + 59) / 2 = 58
+  "D" = "54.5", # (53 + 56) / 2 = 54.5
+  "E" = "51",  # (50 + 52) / 2 = 51
+  "F" = "24.5"  # (0 + 49) / 2 = 24.5
+)
+
+# Process the data to compute final grade points
+data <- data %>%
+  mutate(
+    # Indonesia grade point
+    grade = ifelse(
+      grepl("Indonesia", country, ignore.case = TRUE),
+      as.character(indonesia_grade_to_point[as.character(grade)]),
+      grade
+    ),
+
+    # Canada grade point
+    grade = ifelse(
+      grepl("Canada", country, ignore.case = TRUE),
+      ifelse(
+        # Checking cases where there are two grades and taking the maximum grade
+        grepl(",", grade),
+        {
+          # First grade
+          grade_1 <- sub(",.*", "", grade)
+          # Second grade
+          grade_2 <- sub(".*?, ", "", grade)
+          grade_1_gpa <- canada_grade_to_point[as.character(grade_1)]
+          grade_2_gpa <- canada_grade_to_point[as.character(grade_2)]
+          as.character(max(grade_1_gpa, grade_2_gpa, na.rm = TRUE))
+        },
+        # Single grade case
+        as.character(canada_grade_to_point[as.character(grade)])
+      ),
+      grade
+    )
+  )
+```
+
+```{r}
+# Remove rows with NA in gender
+data <- data[!is.na(data$gender), ]
+data <- data[data$gender != "Another Gender", ]
+```
+
+```{r}
+# Convert "Male/Man" to 0 and "Female/Woman" to 1
+data$gender <- ifelse(data$gender == "Male/Man", 0, 1)
+data$gender <- as.factor(data$gender)
+```
+
+```{r}
+# Convert the grade column to numeric
+data$grade <- as.numeric(data$grade)
+```
+
+```{r}
+# Add a unique student ID column and place it as the first column
+df_final <- data %>%
+  mutate(student_id = row_number()) %>%
+  select(student_id, everything())
+```
+
+```{r}
+# Save the final data to a CSV file
+write.csv(df_final, "smarvus_filtered_final.csv", row.names = FALSE)
+```
+
+# Part 2 - Multilevel Modeling
+Multilevel Modeling using the cleaned data
+
+```{r}
+# Loading required libraries
+library(dplyr)
+library(ggplot2)
+library(devtools)
+library(jcolors)
+```
+
+```{r}
+# Palette for graphs
+devtools::install_github("jaredhuling/jcolors")
+```
+
+```{r}
+# Read back the data
+data <- read.csv("smarvus_filtered_final.csv", stringsAsFactors = FALSE)
+```
+
+## Plots for Visualizing the Hierarchical Data
+
+```{r}
+data %>%
+ggplot(aes(x = STMT_mean, y = grade, group = university, color = university)) +
+geom_point(alpha = 0.5) +
+geom_smooth(method = 'lm', se = F)+
+labs(title = "Multilevel Model Visualization for STMT",
+       x = "Statistics and Mathematics Anxiety (STMT)",
+       y = "Final Statistics Grade",
+       color = "University") +
+  theme_minimal()+
+  scale_color_jcolors(palette = "pal8") + 
+  theme(plot.title = element_text(hjust = 0.5)) +
+  scale_x_continuous(limits = c(1, 5), breaks = seq(from = 1, to = 5, by = 1))
+```
+
+As we can see, final statistics grade varies differently with statistics and mathematics related anxieties for different universities.
+
+
+```{r}
+data %>%
+ggplot(aes(x = CP_mean, y = grade, group = university, color = university)) +
+geom_point(alpha = 0.5) +
+geom_smooth(method = 'lm', se = F)+
+labs(title = "Multilevel Model Visualization for CP",
+       x = "Unfavorable Cognitive and Psychological States (CP)",
+       y = "Final Statistics Grade",
+       color = "University") +
+  theme_minimal()+
+  scale_color_jcolors(palette = "pal8") + 
+  theme(plot.title = element_text(hjust = 0.5)) +
+  scale_x_continuous(limits = c(1, 5), breaks = seq(from = 1, to = 5, by = 1))
+```
+
+As we can see, final statistics grade varies differently with unfavorable cognitive and psychological states for different universities.
+
+```{r}
+library(multilevel)
+library(robumeta)
+```
+
+```{r}
+# Group-mean centering the level 1 variables
+data$STMT.grp.c <- group.center(data$STMT_mean, data$university_c)
+data$FS.grp.c <- group.center(data$FS_mean, data$university_c)
+data$CP.grp.c <- group.center(data$CP_mean, data$university_c)
+
+# Grand-mean centering the level 2 variables
+data$EduRank_Ranking.grand.c <- scale(data$EduRank_Ranking, scale = FALSE)
+```
+
+## Model 1. Random intercept model 
+
+Equation: 
+  
+  Level-1 Model: $grade_{ij} = β_{0j} + r_{ij}$ 
+  
+  Level-2 Model: $β_{0j} = γ_{00} + u_{0j}$
+  
+  Mixed Model: $grade_{ij} = γ_{00} + u_{0j} + r_{ij}$
+
+```{r}
+model_1 <- lme(grade ~ 1, random=~1|university_c,data = data,
+               control=lmeControl(opt="optim"))
+summary(model_1)
+```
+```{r}
+VarCorr(model_1)
+```
+
+```{r}
+vc <- VarCorr(model_1)
+vc1 <- vc[1]
+vc2 <- vc[2]
+ICC <- as.numeric(vc1)/(as.numeric(vc1) + as.numeric(vc2))
+ICC_rounded <- round(ICC, 4) * 100
+print(paste("ICC:", ICC))
+print(paste("ICC (%):", ICC_rounded, "%"))
+```
+
+Interpretation: 40.82% of variance in level 1 grade that resides between universities.
+
+## Model 2. Means-as-outcomes model
+
+Equation: 
+  
+  Level-1 Model: $grade_{ij} = β_{0j} + r_{ij}$ 
+  
+  Level-2 Model: $β_{0j} = γ_{00} + γ_{01}*(ranking_j) +  u_{0j}$
+  
+  Mixed Model: $grade_{ij} = γ_{00} + γ_{01}*(ranking_j) + u_{0j} + r_{ij}$
+
+
+```{r}
+model_2 <- lme(grade ~ EduRank_Ranking.grand.c, random=~1|university_c, data=data)
+summary(model_2)
+```
+
+```{r}
+VarCorr(model_2)
+```
+
+```{r}
+vc_m1 <- VarCorr(model_1)
+vc_m2 <- VarCorr(model_2)
+((as.numeric(vc_m1[1]) - as.numeric(vc_m2[1])) / as.numeric(vc_m1[1]))
+```
+
+Interpretation:
+
+Intercept and coefficient: 
+  
+When ranking equals zero, the mean grade is $γ_{00}$ = 70.98 (*p* < 0.001). 
+
+The mean grade will change by $γ_{01}$ = 0.002 with one unit change of ranking. However, *p* = 0.1092 so this result is not significant. Hence, the mean grade does not change with change in ranking.
+
+Variance change:
+
+The change in the $τ_{00}$: $(*τ_{00}-τ_{00})/ *τ_{00} = 0.1570044$ (15.7%) represents the percentage of explained variance by adding the ranking in the intercept.
+
+
+## Model 3. Random intercept and slope model
+
+Equation: 
+  
+  Level-1 Model: $grade_{ij} = β_{0j} + β_{1j}*(STMT_{ij}) + β_{2j}*(FS_{ij}) + β_{3j}*(CP_{ij}) + β_{4j}*(gender_{ij}) + r_{ij}$ 
+  
+  Level-2 Model: 
+  
+  $β_{0j} = γ_{00} + u_{0j}$
+  
+  $β_{1j} = γ_{10} + u_{1j}$
+  
+  $β_{2j} = γ_{20} + u_{2j}$
+  
+  $β_{3j} = γ_{30} + u_{3j}$
+  
+  $β_{4j} = γ_{40} + u_{4j}$
+  
+  Mixed Model: $grade_{ij} = γ_{00} + γ_{10}*STMT_{ij} + γ_{20}*FS_{ij} + γ_{30}*CP_{ij} + γ_{40}*gender_{ij} + u_{0j} + u_{1j}*STMT_{ij} + u_{2j}*FS_{ij} + u_{3j}*CP_{ij} + u_{4j}*gender_{ij} + r_{ij}$
+
+```{r}
+model_3 <- lme(grade ~ STMT.grp.c + FS.grp.c + CP.grp.c + gender, random=~1+STMT.grp.c +
+                 FS.grp.c+ CP.grp.c + gender|university_c,data = data,
+               control=lmeControl(opt="optim"))
+summary(model_3)
+```
+
+```{r}
+VarCorr(model_3)
+```
+
+```{r}
+vc_m1 <- VarCorr(model_1)
+vc_m3 <- VarCorr(model_3)
+((as.numeric(vc_m1[2]) - as.numeric(vc_m3[6])) / as.numeric(vc_m1[2]))
+```
+
+Interpretation:
+
+Intercept and coefficient: 
+  
+When STMT, FS and CP equals zero and the student is male (since male is coded as 0 for gender), the mean grade is $γ_{00}$ = 68.70 (*p* < 0.001).
+
+The mean grade score will change $γ_{10}$ = -2.65 (*p* < 0.05) with one unit change of STMT.
+
+The result for FS is not significant because *p* = 0.0965 (*p* > 0.05). So the change in FS does not affect the grade. Hence, the mean grade score will not change with change in FS.
+
+The mean grade score will change $γ_{30}$ = -3.09 (*p* < 0.05) with one unit change of CP.
+
+On average, females (coded as 1) score 3.18 points higher on grade than males (coded as 0), after controlling for all other predictors in the model.
+
+Variance change:
+
+  $(*σ2- σ2)/ *σ2=0.05692063$ (5.69%) (*σ2 in model 1, σ2 in the current model) represents the percentage of explained variance by adding the level 1 predictors in the model.
+  
+
+## Model 4. Intercept- and slopes-as-outcomes model
+
+Equation: 
+  
+  Level-1 Model: $grade_{ij} = β_{0j} + β_{1j}*(STMT_{ij}) + r_{ij}$ 
+  
+  Level-2 Model: 
+  
+  $β_{0j} = γ_{00} + γ_{01}*(ranking_j) + u_{0j}$
+  
+  $β_{1j} = γ_{10} + γ_{11}*(ranking_j) + u_{1j}$
+  
+  Mixed Model: $grade_{ij} = γ_{00} + γ_{01}*ranking_j + γ_{10}*STMT_{ij} + γ_{11}*ranking_j*STMT_{ij} + u_{0j} + u_{1j}*STMT_{ij} + r_{ij}$
+  
+
+```{r}
+# Model with just STMT for percentage of explained variance in the next model
+model_4 <- lme(grade ~ STMT.grp.c, random=~1+STMT.grp.c|university_c,data = data,
+               control=lmeControl(opt="optim"))
+summary(model_4)
+```
+
+```{r}
+VarCorr(model_4)
+```
+
+```{r}
+# Intercept- and slopes-as-outcomes model
+model_5 <- lme(grade ~ STMT.grp.c + EduRank_Ranking.grand.c +
+                 STMT.grp.c*EduRank_Ranking.grand.c, random=~1+STMT.grp.c|university_c,
+               data=data,control=lmeControl(opt="optim"))
+summary(model_5)
+```
+
+```{r}
+VarCorr(model_5)
+```
+
+Interpretation:
+
+Intercept and coefficient: 
+
+When STMT and ranking equals zero, the mean grade is $γ_{00}$ = 70.98 (*p* < 0.001). 
+
+When STMT equals zero, the intercept change $γ_{01}$ = 0.002 with one unit change of ranking is not significant because *p* = 0.1089. Hence, the intercept does not change with one unit change of ranking.
+
+When ranking equals zero, the slope for STMT is $γ_{10}$ = -3.03 (*p* < 0.001). 
+
+The interaction effect between STMT and ranking $γ_{11}$ = -0.00026 (*p* = 	0.2073). This coefficient is not significant, indicating that ranking does not moderate the relation between STMT and grades.
+
+
+Variance change:
+
+the change in the $τ_{00}$: $(*τ_{00}-τ_{00})/ *τ_{00}=(102.5985012-87.6881386)/102.5985012=0.1453272945$ (14.53%) represents the percentage of explained variance by adding ranking in the intercept.
+
+the change in the $τ_{11}$: $(*τ_{11}-τ_{11})/ *τ_{11}=(0.6333258-0.1205755)/0.6333258=0.809615367$ (80.96%) represents the percentage of explained variance by adding ranking in the slope.
+
+## 3-Level model ICC
+
+```{r}
+library(misty)
+```
+
+```{r}
+misty::multilevel.icc(data$grade, cluster=data$university_c, type = "1a")
+```
+Checking if the package gives the same ICC for model 1. It does.
+```{r}
+misty::multilevel.icc(grade, data = data, cluster=c("country_c", "university_c"), type = "1a")
+```
+From this, we can see that ICC at level 3 is 0.2875. This means that 28.75% of the variability in final statistics grades is due to the differences between countries. Level 2 ICC was 0.102 meaning that 10.2% of the variability in final statistics grades is due to the differences between universities within the same country.
+
+
+
